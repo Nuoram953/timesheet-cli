@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import pytest
+import requests
 import responses
 
 from timesheet.jira_client import JiraClient, Issue
@@ -98,13 +99,13 @@ def test_parse_standalone_issue_no_parent(jira):
 
 
 @responses.activate
-def test_search_issues_pagination_start_at(jira):
+def test_search_issues_pagination_next_page_token(jira):
     responses.add(
-        responses.POST,
-        "https://test.atlassian.net/rest/api/3/search",
+        responses.GET,
+        "https://test.atlassian.net/rest/api/3/search/jql",
         json={
-            "startAt": 0,
-            "total": 2,
+            "nextPageToken": "token-page-2",
+            "isLast": False,
             "issues": [
                 {
                     "key": "DEV-1",
@@ -118,11 +119,11 @@ def test_search_issues_pagination_start_at(jira):
         status=200,
     )
     responses.add(
-        responses.POST,
-        "https://test.atlassian.net/rest/api/3/search",
+        responses.GET,
+        "https://test.atlassian.net/rest/api/3/search/jql",
         json={
-            "startAt": 1,
-            "total": 2,
+            "nextPageToken": None,
+            "isLast": True,
             "issues": [
                 {
                     "key": "DEV-2",
@@ -143,69 +144,16 @@ def test_search_issues_pagination_start_at(jira):
 
 
 @responses.activate
-def test_search_issues_pagination_next_page_token(jira):
+def test_search_issues_error_handling(jira):
     responses.add(
-        responses.POST,
-        "https://test.atlassian.net/rest/api/3/search",
-        json={
-            "nextPageToken": "token-page-2",
-            "issues": [
-                {
-                    "key": "DEV-1",
-                    "fields": {
-                        "summary": "Issue 1",
-                        "customfield_10016": 1.0,
-                    },
-                }
-            ],
-        },
-        status=200,
-    )
-    responses.add(
-        responses.POST,
-        "https://test.atlassian.net/rest/api/3/search",
-        json={
-            "nextPageToken": None,
-            "issues": [
-                {
-                    "key": "DEV-2",
-                    "fields": {
-                        "summary": "Issue 2",
-                        "customfield_10016": 2.0,
-                    },
-                }
-            ],
-        },
-        status=200,
-    )
-
-    issues = jira.search_issues("project = DEV")
-    assert len(issues) == 2
-
-
-@responses.activate
-def test_search_issues_fallback_to_jql_endpoint(jira):
-    responses.add(
-        responses.POST,
-        "https://test.atlassian.net/rest/api/3/search",
-        status=404,
-    )
-    responses.add(
-        responses.POST,
+        responses.GET,
         "https://test.atlassian.net/rest/api/3/search/jql",
-        json={
-            "issues": [
-                {
-                    "key": "DEV-1",
-                    "fields": {
-                        "summary": "Issue 1",
-                    },
-                }
-            ]
-        },
-        status=200,
+        json={"errorMessages": ["The JQL query is invalid."]},
+        status=400,
     )
 
-    issues = jira.search_issues("project = DEV")
-    assert len(issues) == 1
-    assert issues[0].key == "DEV-1"
+    with pytest.raises(requests.HTTPError, match="The JQL query is invalid."):
+        jira.search_issues("invalid jql")
+
+
+

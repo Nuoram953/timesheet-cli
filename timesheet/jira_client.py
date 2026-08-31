@@ -53,68 +53,48 @@ class JiraClient:
         ]
         issues: list[Issue] = []
         next_token: str | None = None
-        start_at = 0
         max_results = 100
 
         while True:
-            body: dict[str, Any] = {
-                "jql": jql,
-                "fields": fields,
-                "maxResults": max_results,
-            }
-            if next_token:
-                body["nextPageToken"] = next_token
-            else:
-                body["startAt"] = start_at
-
-            resp = self._execute_search(body)
+            resp = self._execute_search(
+                jql=jql,
+                fields=fields,
+                max_results=max_results,
+                next_token=next_token,
+            )
             data = resp.json()
             raw_issues = data.get("issues", [])
             for raw in raw_issues:
                 issues.append(self._parse_issue(raw))
 
-            # Handle pagination
             next_token = data.get("nextPageToken")
-            total = data.get("total")
+            is_last = data.get("isLast", False)
 
-            if next_token:
-                if not raw_issues:
-                    break
-            elif total is not None:
-                start_at += len(raw_issues)
-                if start_at >= total or not raw_issues:
-                    break
-            else:
-                if not raw_issues or len(raw_issues) < max_results:
-                    break
-                start_at += len(raw_issues)
+            if is_last or not next_token or not raw_issues:
+                break
 
         return issues
 
-    def _execute_search(self, body: dict[str, Any]) -> requests.Response:
-        endpoints = [
-            f"{self.base_url}/rest/api/3/search",
-            f"{self.base_url}/rest/api/3/search/jql",
-            f"{self.base_url}/rest/api/2/search",
-        ]
-        last_resp = None
-        for endpoint in endpoints:
-            try:
-                resp = self.session.post(endpoint, json=body)
-                if resp.status_code in (404, 405):
-                    last_resp = resp
-                    continue
-                self._check_response(resp)
-                return resp
-            except requests.HTTPError:
-                raise
-            except Exception as e:
-                # If connection failed or other issue, try next endpoint if 404/405 was not returned
-                pass
+    def _execute_search(
+        self,
+        jql: str,
+        fields: list[str],
+        max_results: int,
+        next_token: str | None,
+    ) -> requests.Response:
+        params: dict[str, Any] = {
+            "jql": jql,
+            "fields": ",".join(fields),
+            "maxResults": max_results,
+        }
+        if next_token:
+            params["nextPageToken"] = next_token
 
-        if last_resp is not None:
-            self._check_response(last_resp)
-        raise RuntimeError(f"Could not connect to Jira search endpoint at {self.base_url}")
+        resp = self.session.get(
+            f"{self.base_url}/rest/api/3/search/jql", params=params
+        )
+        self._check_response(resp)
+        return resp
 
     def _check_response(self, resp: requests.Response) -> None:
         if resp.ok:

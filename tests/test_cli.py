@@ -164,10 +164,10 @@ def test_cli_fill_dry_run_and_prompt_for_parent(runner, config_file: Path, monke
 
     # Mock Jira Search
     responses.add(
-        responses.POST,
-        "https://test.atlassian.net/rest/api/3/search",
+        responses.GET,
+        "https://test.atlassian.net/rest/api/3/search/jql",
         json={
-            "total": 1,
+            "isLast": True,
             "issues": [
                 {
                     "key": "DEV-101",
@@ -260,10 +260,10 @@ def test_cli_fill_submit_yes(runner, config_file: Path, monkeypatch):
 
     # Mock Jira Search
     responses.add(
-        responses.POST,
-        "https://test.atlassian.net/rest/api/3/search",
+        responses.GET,
+        "https://test.atlassian.net/rest/api/3/search/jql",
         json={
-            "total": 1,
+            "isLast": True,
             "issues": [
                 {
                     "key": "DEV-101",
