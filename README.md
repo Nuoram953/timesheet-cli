@@ -62,7 +62,8 @@ timesheet fill-projects add --label "Support" \
 ## Weekly use
 
 ```bash
-timesheet fill --week-start 2026-07-06        # prompts for new epic mappings, shows preview, asks to confirm
+timesheet fill                                     # defaults to current week's Monday
+timesheet fill --week-start 2026-07-06             # prompts for new epic/parent mappings, shows preview, asks to confirm
 timesheet fill --week-start 2026-07-06 --dry-run   # preview only, never writes to Harvest
 timesheet fill --week-start 2026-07-06 --yes       # skip the confirmation prompt
 ```
@@ -73,8 +74,9 @@ timesheet fill --week-start 2026-07-06 --yes       # skip the confirmation promp
 timesheet config show
 timesheet recurring list / remove <index>
 timesheet fill-projects list / remove <index>
-timesheet epics list             # see saved epic -> Harvest mappings
-timesheet epics unset <EPIC-KEY> # forget a mapping, will re-prompt next fill
+timesheet epics list                                                           # see saved epic -> Harvest mappings
+timesheet epics set <EPIC-KEY> --harvest-project-id 111 --harvest-task-id 222 # manually set mapping
+timesheet epics unset <EPIC-KEY>                                               # forget a mapping, will re-prompt next fill
 ```
 
 ## Customizing the Jira query

@@ -1,3 +1,5 @@
 /.env
 /timesheet_cli.egg-info/
 __pycache__/*
+/tests/__pycache__
+/timesheet/__pycache__

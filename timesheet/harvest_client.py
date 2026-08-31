@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import requests
 
@@ -30,13 +31,30 @@ class HarvestClient:
             "User-Agent": "timesheet-cli (personal use)",
         })
 
+    def _check_response(self, resp: requests.Response) -> None:
+        if resp.ok:
+            return
+        msg = f"Harvest API error ({resp.status_code})"
+        try:
+            err_data = resp.json()
+            if "message" in err_data:
+                msg += f": {err_data['message']}"
+            elif "error_description" in err_data:
+                msg += f": {err_data['error_description']}"
+            elif "error" in err_data:
+                msg += f": {err_data['error']}"
+        except Exception:
+            if resp.text:
+                msg += f": {resp.text[:300]}"
+        raise requests.HTTPError(msg, response=resp)
+
     def list_active_projects(self) -> list[HarvestProject]:
         projects: list[HarvestProject] = []
         url = f"{API_BASE}/projects"
-        params = {}
+        params: dict[str, Any] | None = {"is_active": "true", "per_page": 100}
         while url:
             resp = self.session.get(url, params=params)
-            resp.raise_for_status()
+            self._check_response(resp)
             data = resp.json()
             for p in data.get("projects", []):
                 projects.append(
@@ -49,20 +67,44 @@ class HarvestClient:
     def list_project_tasks(self, project_id: int) -> list[HarvestTask]:
         tasks: list[HarvestTask] = []
         url = f"{API_BASE}/projects/{project_id}/task_assignments"
-        params = {"per_page": 100}
+        params: dict[str, Any] | None = {"is_active": "true", "per_page": 100}
         while url:
             resp = self.session.get(url, params=params)
-            resp.raise_for_status()
+            self._check_response(resp)
             data = resp.json()
             for ta in data.get("task_assignments", []):
-                t = ta["task"]
-                tasks.append(HarvestTask(id=t["id"], name=t["name"]))
+                t = ta.get("task")
+                if t and ta.get("is_active", True):
+                    tasks.append(HarvestTask(id=t["id"], name=t["name"]))
             url = data.get("links", {}).get("next")
             params = None
         return tasks
 
-    def create_time_entry(self, project_id: int, task_id: int, spent_date: str,
-                           hours: float, notes: str = "") -> dict:
+    def list_time_entries(self, from_date: str, to_date: str) -> list[dict]:
+        entries: list[dict] = []
+        url = f"{API_BASE}/time_entries"
+        params: dict[str, Any] | None = {
+            "from": from_date,
+            "to": to_date,
+            "per_page": 100,
+        }
+        while url:
+            resp = self.session.get(url, params=params)
+            self._check_response(resp)
+            data = resp.json()
+            entries.extend(data.get("time_entries", []))
+            url = data.get("links", {}).get("next")
+            params = None
+        return entries
+
+    def create_time_entry(
+        self,
+        project_id: int,
+        task_id: int,
+        spent_date: str,
+        hours: float,
+        notes: str = "",
+    ) -> dict:
         resp = self.session.post(
             f"{API_BASE}/time_entries",
             json={
@@ -73,5 +115,6 @@ class HarvestClient:
                 "notes": notes,
             },
         )
-        resp.raise_for_status()
+        self._check_response(resp)
         return resp.json()
+

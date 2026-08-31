@@ -187,7 +187,7 @@ def epics():
 @click.pass_context
 def epics_list(ctx):
     cfg = _load(ctx)
-    mapping = cfg["epic_mapping"]
+    mapping = cfg.get("epic_mapping", {})
     if not mapping:
         click.echo("No epic mappings saved yet.")
         return
@@ -195,12 +195,31 @@ def epics_list(ctx):
         click.echo(f"{key} -> project {m['harvest_project_id']} / task {m['harvest_task_id']}")
 
 
+@epics.command("set")
+@click.argument("epic_key")
+@click.option("--harvest-project-id", required=True, type=int, help="Harvest Project ID")
+@click.option("--harvest-task-id", required=True, type=int, help="Harvest Task ID")
+@click.pass_context
+def epics_set(ctx, epic_key, harvest_project_id, harvest_task_id):
+    """Set or update the Harvest project and task mapping for an epic/parent."""
+    cfg = _load(ctx)
+    if "epic_mapping" not in cfg:
+        cfg["epic_mapping"] = {}
+    cfg["epic_mapping"][epic_key] = {
+        "harvest_project_id": harvest_project_id,
+        "harvest_task_id": harvest_task_id,
+    }
+    cfgmod.save_config(cfg, ctx.obj["config_path"])
+    click.echo(f"Saved mapping: {epic_key} -> project {harvest_project_id} / task {harvest_task_id}.")
+
+
 @epics.command("unset")
 @click.argument("epic_key")
 @click.pass_context
 def epics_unset(ctx, epic_key):
+    """Remove a saved epic/parent mapping."""
     cfg = _load(ctx)
-    if epic_key in cfg["epic_mapping"]:
+    if epic_key in cfg.get("epic_mapping", {}):
         del cfg["epic_mapping"][epic_key]
         cfgmod.save_config(cfg, ctx.obj["config_path"])
         click.echo(f"Removed mapping for {epic_key}.")
@@ -210,21 +229,37 @@ def epics_unset(ctx, epic_key):
 
 # -------------------------------------------------------------------- fill
 
-def _prompt_for_epic_mapping(cfg, harvest, epic_key, epic_name):
-    click.echo(f"\nNo Harvest mapping yet for epic {epic_key} ({epic_name}).")
+def _prompt_for_epic_mapping(cfg, harvest: HarvestClient, epic_key: str, epic_name: str) -> dict:
+    click.echo(f"\nNo Harvest mapping yet for Jira parent/epic '{epic_key}' ({epic_name}).")
     projects = harvest.list_active_projects()
+    if not projects:
+        raise click.ClickException("No active projects found in Harvest.")
+
     for i, p in enumerate(projects):
         code = f" [{p.code}]" if p.code else ""
-        click.echo(f"  [{i}] {p.name}{code}")
-    idx = click.prompt("Pick the Harvest project number", type=int)
+        click.echo(f"  [{i}] {p.name}{code} (ID: {p.id})")
+
+    idx = click.prompt(
+        "Pick the Harvest project number",
+        type=click.IntRange(0, len(projects) - 1),
+    )
     project = projects[idx]
+
     tasks = harvest.list_project_tasks(project.id)
     if not tasks:
-        raise click.ClickException(f"Project {project.name} has no tasks assigned.")
+        raise click.ClickException(f"Project '{project.name}' has no active tasks assigned.")
+
     for i, t in enumerate(tasks):
-        click.echo(f"  [{i}] {t.name}")
-    tidx = click.prompt("Pick the Harvest task number", type=int)
+        click.echo(f"  [{i}] {t.name} (ID: {t.id})")
+
+    tidx = click.prompt(
+        "Pick the Harvest task number",
+        type=click.IntRange(0, len(tasks) - 1),
+    )
     task = tasks[tidx]
+
+    if "epic_mapping" not in cfg:
+        cfg["epic_mapping"] = {}
     cfg["epic_mapping"][epic_key] = {
         "harvest_project_id": project.id,
         "harvest_task_id": task.id,
@@ -233,8 +268,8 @@ def _prompt_for_epic_mapping(cfg, harvest, epic_key, epic_name):
 
 
 @cli.command()
-@click.option("--week-start", required=True,
-              help="Monday of the target week, YYYY-MM-DD")
+@click.option("--week-start", default=None,
+              help="Monday of the target week, YYYY-MM-DD (defaults to current week's Monday).")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @click.option("--dry-run", is_flag=True, help="Never write to Harvest, just preview.")
 @click.pass_context
@@ -243,29 +278,48 @@ def fill(ctx, week_start, yes, dry_run):
     to Harvest."""
     cfg = _load(ctx)
     path = ctx.obj["config_path"]
-    week_start_date = datetime.strptime(week_start, "%Y-%m-%d").date()
+
+    if not week_start:
+        today = date.today()
+        monday = today - timedelta(days=today.weekday())
+        week_start = monday.isoformat()
+        click.echo(f"No --week-start provided; using current week: {week_start}")
+
+    try:
+        week_start_date = datetime.strptime(week_start, "%Y-%m-%d").date()
+    except ValueError:
+        raise click.ClickException(f"Invalid date format '{week_start}'. Expected YYYY-MM-DD.")
+
     if week_start_date.weekday() != 0:
         click.echo(
             f"Note: {week_start_date} is a {week_start_date.strftime('%A')}, "
             f"not a Monday -- using it as given anyway."
         )
 
-    days = fillmod.week_dates(week_start_date, cfg["work_days"])
+    days = fillmod.week_dates(week_start_date, cfg.get("work_days", ["mon", "tue", "wed", "thu", "fri"]))
+    if not days:
+        raise click.ClickException("No valid work days configured.")
     week_end_date = days[-1]
 
     # --- meetings ---
-    meeting_entries = fillmod.build_meeting_entries(cfg["recurring"], days)
+    meeting_entries = fillmod.build_meeting_entries(cfg.get("recurring", []), days)
 
     # --- jira ---
+    jira_base_url = cfgmod.get_config_or_secret(cfg, ["jira", "base_url"], "jira_base_url")
+    jira_email = cfgmod.get_config_or_secret(cfg, ["jira", "email"], "jira_email")
     jira_token = cfgmod.get_secret("jira_api_token")
+
     jira = JiraClient(
-        base_url=cfg["jira"]["base_url"],
-        email=cfg["jira"]["email"],
+        base_url=jira_base_url,
+        email=jira_email,
         api_token=jira_token,
-        story_points_field=cfg["jira"]["story_points_field"],
-        epic_link_field=cfg["jira"]["epic_link_field"],
+        story_points_field=cfg.get("jira", {}).get("story_points_field", "customfield_10016"),
+        epic_link_field=cfg.get("jira", {}).get("epic_link_field", "customfield_10014"),
     )
-    jql = cfg["jira"]["jql"].format(
+    jql_template = cfg.get("jira", {}).get(
+        "jql", "status CHANGED by currentUser() DURING ({start}, {end})"
+    )
+    jql = jql_template.format(
         start=week_start_date.isoformat(), end=week_end_date.isoformat()
     )
     click.echo(f"Querying Jira: {jql}")
@@ -274,24 +328,25 @@ def fill(ctx, week_start, yes, dry_run):
     epic_groups = fillmod.group_by_epic(issues)
 
     # --- harvest (needed for prompting new epic mappings too) ---
+    harvest_account_id = cfgmod.get_config_or_secret(cfg, ["harvest", "account_id"], "harvest_account_id")
     harvest_token = cfgmod.get_secret("harvest_access_token")
-    harvest = HarvestClient(cfg["harvest"]["account_id"], harvest_token)
+    harvest = HarvestClient(harvest_account_id, harvest_token)
 
     for key, eg in epic_groups.items():
         if eg.total_points <= 0:
             continue
-        if key not in cfg["epic_mapping"]:
+        if key not in cfg.get("epic_mapping", {}):
             _prompt_for_epic_mapping(cfg, harvest, key, eg.epic_name)
             cfgmod.save_config(cfg, path)  # persist immediately
 
     entries, warnings = fillmod.build_plan(
         days=days,
-        hours_per_day=cfg["hours_per_day"],
+        hours_per_day=float(cfg.get("hours_per_day", 7.5)),
         meeting_entries=meeting_entries,
         epic_groups=epic_groups,
-        epic_mapping=cfg["epic_mapping"],
-        points_to_hours_ratio=cfg["points_to_hours_ratio"],
-        fill_projects=cfg["fill_projects"],
+        epic_mapping=cfg.get("epic_mapping", {}),
+        points_to_hours_ratio=float(cfg.get("points_to_hours_ratio", 1.0)),
+        fill_projects=cfg.get("fill_projects", []),
     )
 
     _print_preview(entries, warnings)
@@ -317,22 +372,25 @@ def fill(ctx, week_start, yes, dry_run):
             hours=e.hours,
             notes=e.label,
         )
-    click.echo(f"Submitted {len(entries)} entries to Harvest.")
+    click.echo(f"Successfully submitted {len(entries)} entries to Harvest.")
 
 
-def _print_preview(entries, warnings):
+def _print_preview(entries: list[fillmod.PlanEntry], warnings: list[str]):
     if not entries:
         click.echo("\nNo entries to show.")
     else:
         click.echo("\nPlan preview:")
         entries_sorted = sorted(entries, key=lambda e: (e.day, e.source))
+        total_week_hours = 0.0
         for day, group in groupby(entries_sorted, key=lambda e: e.day):
             click.echo(f"\n{day.isoformat()} ({day.strftime('%A')})")
             day_total = 0.0
             for e in group:
                 click.echo(f"  [{e.source:7s}] {e.hours:5.2f}h  {e.label}")
                 day_total += e.hours
-            click.echo(f"  {'':7s}  {day_total:5.2f}h  (total)")
+            click.echo(f"  {'':7s}  {day_total:5.2f}h  (day total)")
+            total_week_hours += day_total
+        click.echo(f"\nTotal Week Hours: {total_week_hours:5.2f}h")
     if warnings:
         click.echo("\nWarnings:")
         for w in warnings:
@@ -345,3 +403,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

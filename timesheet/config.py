@@ -27,6 +27,38 @@ CREDENTIAL_ENV_VARS = {
     "harvest_account_id": "HARVEST_ACCOUNT_ID",
 }
 
+DEFAULT_CONFIG_PATH = Path(
+    os.environ.get(
+        "TIMESHEET_CONFIG",
+        str(Path.home() / ".config" / "timesheet" / "config.yaml"),
+    )
+)
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "jira": {
+        "base_url": "",
+        "email": "",
+        # JQL used to find issues you worked on in the target week.
+        # {start} / {end} are substituted as YYYY-MM-DD.
+        "jql": "status CHANGED by currentUser() DURING ({start}, {end})",
+        # Custom field id holding story points, e.g. "customfield_10016".
+        "story_points_field": "customfield_10016",
+        # Custom field id for the classic "Epic Link" field. Only used as a
+        # fallback if the issue has no `parent` (team-managed projects use
+        # `parent` directly for epics).
+        "epic_link_field": "customfield_10014",
+    },
+    "harvest": {
+        "account_id": "",
+    },
+    "points_to_hours_ratio": 1.0,
+    "hours_per_day": 7.5,
+    "work_days": ["mon", "tue", "wed", "thu", "fri"],
+    "recurring": [],
+    "epic_mapping": {},
+    "fill_projects": [],
+}
+
 
 def config_path(override: str | None = None) -> Path:
     return Path(override) if override else DEFAULT_CONFIG_PATH
@@ -62,46 +94,26 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 def get_secret(name: str) -> str:
     """name is one of CREDENTIAL_ENV_VARS keys, e.g. 'jira_api_token'."""
-    env_var = CREDENTIAL_ENV_VARS[name]
+    env_var = CREDENTIAL_ENV_VARS.get(name, name)
     val = os.environ.get(env_var)
     if not val:
         raise RuntimeError(
             f"Missing required environment variable {env_var}. "
-            f"Export it before running timesheet (e.g. in your shell rc file)."
+            f"Export it before running timesheet (e.g. in your shell rc file or .env)."
         )
-    return val
+    return str(val)
 
 
-DEFAULT_CONFIG_PATH = Path(
-    os.environ.get(
-        "TIMESHEET_CONFIG",
-        str(Path.home() / ".config" / "timesheet" / "config.yaml"),
-    )
-)
+def get_config_or_secret(cfg: dict[str, Any], keys: list[str], secret_name: str) -> str:
+    """Look up a value in nested config dictionary, falling back to environment variable."""
+    curr = cfg
+    for k in keys:
+        if isinstance(curr, dict) and k in curr:
+            curr = curr[k]
+        else:
+            curr = None
+            break
+    if curr:
+        return str(curr)
+    return get_secret(secret_name)
 
-DEFAULT_CONFIG: dict[str, Any] = {
-    "jira": {
-        "base_url": get_secret(name="jira_base_url"),
-        "email": get_secret(name="jira_email"),
-        # JQL used to find issues you worked on in the target week.
-        # {start} / {end} are substituted as YYYY-MM-DD.
-        "jql": (
-            "status CHANGED by currentUser() DURING ({start}, {end})"
-        ),
-        # Custom field id holding story points, e.g. "customfield_10016".
-        "story_points_field": "customfield_10016",
-        # Custom field id for the classic "Epic Link" field. Only used as a
-        # fallback if the issue has no `parent` (team-managed projects use
-        # `parent` directly for epics).
-        "epic_link_field": "customfield_10014",
-    },
-    "harvest": {
-        "account_id": get_secret(name="harvest_account_id"),
-    },
-    "points_to_hours_ratio": 12,
-    "hours_per_day": 7.5,
-    "work_days": ["mon", "tue", "wed", "thu", "fri"],
-    "recurring": [],
-    "epic_mapping": {},
-    "fill_projects": [],
-}
