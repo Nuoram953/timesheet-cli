@@ -22,7 +22,10 @@ def config_file(tmp_path: Path):
         "jira": {
             "base_url": "https://test.atlassian.net",
             "email": "dev@test.com",
-            "jql": "status CHANGED by currentUser() DURING ({start}, {end})",
+            "jql": (
+                '(assignee = currentUser() AND updated >= "{start}" AND updated <= "{end} 23:59") '
+                'OR status CHANGED BY currentUser() DURING ("{start}", "{end} 23:59")'
+            ),
             "story_points_field": "customfield_10016",
             "epic_link_field": "customfield_10014",
         },
@@ -230,6 +233,11 @@ def test_cli_fill_dry_run_and_prompt_for_parent(runner, config_file: Path, monke
     )
 
     assert res.exit_code == 0
+    assert (
+        'Querying Jira: (assignee = currentUser() AND updated >= "2026-07-06" '
+        'AND updated <= "2026-07-10 23:59") OR status CHANGED BY currentUser() '
+        'DURING ("2026-07-06", "2026-07-10 23:59")'
+    ) in res.output
     assert "No Harvest mapping yet for Jira parent/epic 'DEV-50'" in res.output
     assert "Plan preview:" in res.output
     assert "DEV-50 Core Feature Epic" in res.output

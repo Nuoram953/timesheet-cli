@@ -316,8 +316,9 @@ def fill(ctx, week_start, yes, dry_run):
         story_points_field=cfg.get("jira", {}).get("story_points_field", "customfield_10016"),
         epic_link_field=cfg.get("jira", {}).get("epic_link_field", "customfield_10014"),
     )
-    jql_template = cfg.get("jira", {}).get(
-        "jql", "status CHANGED by currentUser() DURING ({start}, {end})"
+    jql_template = (
+        cfg.get("jira", {}).get("jql")
+        or cfgmod.DEFAULT_CONFIG["jira"]["jql"]
     )
     jql = jql_template.format(
         start=week_start_date.isoformat(), end=week_end_date.isoformat()

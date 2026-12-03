@@ -40,7 +40,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "email": "",
         # JQL used to find issues you worked on in the target week.
         # {start} / {end} are substituted as YYYY-MM-DD.
-        "jql": "status CHANGED by currentUser() DURING ({start}, {end})",
+        "jql": (
+            '(assignee = currentUser() AND updated >= "{start}" AND updated <= "{end} 23:59") '
+            'OR status CHANGED BY currentUser() DURING ("{start}", "{end} 23:59")'
+        ),
         # Custom field id holding story points, e.g. "customfield_10016".
         "story_points_field": "customfield_10016",
         # Custom field id for the classic "Epic Link" field. Only used as a
