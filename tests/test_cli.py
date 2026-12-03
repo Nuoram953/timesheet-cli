@@ -311,3 +311,64 @@ def test_cli_fill_submit_yes(runner, config_file: Path, monkeypatch):
 
     assert res.exit_code == 0
     assert "Successfully submitted 1 entries to Harvest." in res.output
+
+
+@responses.activate
+def test_cli_fill_verbose_ok(runner, config_file: Path, monkeypatch):
+    monkeypatch.setenv("JIRA_API_TOKEN", "fake-jira-token")
+    monkeypatch.setenv("HARVEST_ACCESS_TOKEN", "fake-harvest-token")
+
+    responses.add(
+        responses.GET,
+        "https://test.atlassian.net/rest/api/3/search/jql",
+        json={"isLast": True, "issues": []},
+        status=200,
+    )
+
+    res = runner.invoke(
+        cli,
+        [
+            "--config",
+            str(config_file),
+            "fill",
+            "--week-start",
+            "2026-07-06",
+            "--dry-run",
+            "--verbose",
+        ],
+    )
+
+    assert res.exit_code == 0
+    assert "Jira HTTP 200" in res.output
+    assert 'Jira response: {"isLast": true, "issues": []}' in res.output
+    assert "Found 0 issue(s)." in res.output
+
+
+@responses.activate
+def test_cli_fill_verbose_error(runner, config_file: Path, monkeypatch):
+    monkeypatch.setenv("JIRA_API_TOKEN", "fake-jira-token")
+    monkeypatch.setenv("HARVEST_ACCESS_TOKEN", "fake-harvest-token")
+
+    responses.add(
+        responses.GET,
+        "https://test.atlassian.net/rest/api/3/search/jql",
+        json={"errorMessage": "Site temporarily unavailable"},
+        status=404,
+    )
+
+    res = runner.invoke(
+        cli,
+        [
+            "--config",
+            str(config_file),
+            "fill",
+            "--week-start",
+            "2026-07-06",
+            "--dry-run",
+            "-v",
+        ],
+    )
+
+    assert res.exit_code != 0
+    assert "Jira HTTP 404" in res.output
+    assert "Site temporarily unavailable" in res.output

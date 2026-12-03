@@ -272,8 +272,9 @@ def _prompt_for_epic_mapping(cfg, harvest: HarvestClient, epic_key: str, epic_na
               help="Monday of the target week, YYYY-MM-DD (defaults to current week's Monday).")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @click.option("--dry-run", is_flag=True, help="Never write to Harvest, just preview.")
+@click.option("--verbose", "-v", is_flag=True, help="Print Jira HTTP status and response details.")
 @click.pass_context
-def fill(ctx, week_start, yes, dry_run):
+def fill(ctx, week_start, yes, dry_run, verbose):
     """Compute the week's plan (meetings + Jira epics + %-fill) and push it
     to Harvest."""
     cfg = _load(ctx)
@@ -309,12 +310,17 @@ def fill(ctx, week_start, yes, dry_run):
     jira_email = cfgmod.get_config_or_secret(cfg, ["jira", "email"], "jira_email")
     jira_token = cfgmod.get_secret("jira_api_token")
 
+    def _log_jira_response(resp) -> None:
+        click.echo(f"Jira HTTP {resp.status_code} ({resp.url})")
+        click.echo(f"Jira response: {resp.text[:500]}")
+
     jira = JiraClient(
         base_url=jira_base_url,
         email=jira_email,
         api_token=jira_token,
         story_points_field=cfg.get("jira", {}).get("story_points_field", "customfield_10016"),
         epic_link_field=cfg.get("jira", {}).get("epic_link_field", "customfield_10014"),
+        on_response=_log_jira_response if verbose else None,
     )
     jql_template = (
         cfg.get("jira", {}).get("jql")

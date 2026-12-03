@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -31,10 +31,12 @@ class JiraClient:
         api_token: str,
         story_points_field: str = "customfield_10016",
         epic_link_field: str = "customfield_10014",
+        on_response: Callable[[requests.Response], None] | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.story_points_field = story_points_field
         self.epic_link_field = epic_link_field
+        self.on_response = on_response
         token = base64.b64encode(f"{email}:{api_token}".encode()).decode()
         self.session = requests.Session()
         self.session.headers.update({
@@ -93,6 +95,8 @@ class JiraClient:
         resp = self.session.get(
             f"{self.base_url}/rest/api/3/search/jql", params=params
         )
+        if self.on_response is not None:
+            self.on_response(resp)
         self._check_response(resp)
         return resp
 
